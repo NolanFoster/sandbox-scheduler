@@ -107,6 +107,14 @@ type WarmCapacity struct {
 	// Saturation is the warm count at which the score reaches maximum.
 	// Zero means the default of 5.
 	Saturation int
+	// IgnoreUnreachable scores an unreachable provider as having nothing warm.
+	//
+	// The registry deliberately keeps a stale provider's last known capacity
+	// (registry rule 1), so without this a provider that has gone dark keeps
+	// scoring as if its warm pool were still there. Combined with a low cost,
+	// that outranks a live provider whose own pool is momentarily empty, and
+	// every placement in that window goes to a cluster that cannot answer.
+	IgnoreUnreachable bool
 }
 
 func (WarmCapacity) Name() string { return "WarmCapacity" }
@@ -115,6 +123,9 @@ func (w WarmCapacity) Score(_ context.Context, _ *framework.Request, c *framewor
 	sat := w.Saturation
 	if sat <= 0 {
 		sat = 5
+	}
+	if w.IgnoreUnreachable && !c.Reachable {
+		return 0
 	}
 	if c.WarmCapacity <= 0 {
 		if c.Elastic {
@@ -221,7 +232,7 @@ func DefaultProfile(candidates []framework.Candidate) *framework.Profile {
 			RequiredAttributes{},
 		},
 		Scorers: []framework.WeightedScorer{
-			{Scorer: WarmCapacity{}, Weight: 5},
+			{Scorer: WarmCapacity{IgnoreUnreachable: true}, Weight: 5},
 			{Scorer: NewCost(candidates), Weight: 3},
 			{Scorer: Reachability{}, Weight: 3},
 			{Scorer: Affinity{}, Weight: 1},

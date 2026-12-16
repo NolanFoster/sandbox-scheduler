@@ -182,6 +182,36 @@ func TestDefaultProfileDemotesButDoesNotExcludeUnreachable(t *testing.T) {
 	}
 }
 
+func TestDefaultProfileDoesNotCreditADeadProvidersWarmPool(t *testing.T) {
+	// The production shape: mainframe is the cheapest provider and went dark
+	// with three warm sandboxes on its last report, while civo is alive but
+	// its own pool is momentarily empty. Crediting mainframe's stale warm pool
+	// outscores civo and sends every placement to a cluster that cannot answer.
+	cands := []framework.Candidate{
+		{Provider: "civo", Reachable: true, WarmCapacity: 0, CostPerHour: 1},
+		{Provider: "e2b-cloud", Reachable: true, WarmCapacity: 0, CostPerHour: 2},
+		{Provider: "mainframe", Reachable: false, WarmCapacity: 3, CostPerHour: 0.1},
+	}
+	req := &framework.Request{PreferProvider: "mainframe"}
+	got, err := plugins.DefaultProfile(cands).Schedule(ctx, req, cands)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.Provider == "mainframe" {
+		t.Fatalf("placed on unreachable mainframe on the strength of a stale warm pool:\n%s", got.Explain())
+	}
+}
+
+func TestWarmCapacityIgnoreUnreachable(t *testing.T) {
+	dead := &framework.Candidate{Reachable: false, WarmCapacity: 5}
+	if got := (plugins.WarmCapacity{IgnoreUnreachable: true}).Score(ctx, &framework.Request{}, dead); got != 0 {
+		t.Fatalf("unreachable provider scored %d, want 0", got)
+	}
+	if got := (plugins.WarmCapacity{}).Score(ctx, &framework.Request{}, dead); got != framework.MaxScore {
+		t.Fatalf("without IgnoreUnreachable, last known capacity should still count; got %d", got)
+	}
+}
+
 func TestDefaultProfileHonoursGpuRequirement(t *testing.T) {
 	cands := []framework.Candidate{
 		{Provider: "civo", Reachable: true, WarmCapacity: 5, CostPerHour: 1},
